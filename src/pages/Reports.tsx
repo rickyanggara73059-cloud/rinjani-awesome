@@ -374,7 +374,7 @@ type ExportPayment = { id: string; payment_date: string | null; amount: number |
 function firstRelation<T>(value: Relation<T>): T | null { return Array.isArray(value) ? value[0] ?? null : value }
 function excelNumber(value: number | string | null): number | string { if (value === null || value === '') return ''; const n = Number(value); return Number.isFinite(n) ? n : '' }
 function excelEscape(value: string): string { return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;') }
-function excelSheet(name: string, rows: (string | number)[][]): string { return `<Worksheet ss:Name="${excelEscape(name)}"><Table>${rows.map(row => `<Row>${row.map(value => typeof value === 'number' ? `<Cell><Data ss:Type="Number">${value}</Data></Cell>` : `<Cell><Data ss:Type="String">${excelEscape(value)}</Data></Cell>`).join('')}</Row>`).join('')}</Table></Worksheet>` }
+function excelSheet(name: string, rows: (string | number)[][]): string { return `<Worksheet ss:Name="${excelEscape(name)}"><Table><Column ss:Width="200"/><Column ss:Width="110"/><Column ss:Width="110"/><Column ss:Width="110"/><Column ss:Width="110"/><Column ss:Width="90"/><Column ss:Width="100"/><Column ss:Width="90"/><Column ss:Width="100"/><Column ss:Width="150"/>${rows.map(row => `<Row>${row.map(value => typeof value === 'number' ? `<Cell><Data ss:Type="Number">${value}</Data></Cell>` : `<Cell><Data ss:Type="String">${excelEscape(value)}</Data></Cell>`).join('')}</Row>`).join('')}</Table></Worksheet>` }
 
 async function loadExport<T>(table: string, columns: string, dateField: string, from: string, until: string): Promise<T[]> {
   const result: T[] = []
@@ -426,7 +426,7 @@ function MonthlyExport() {
   return (
     <section style={{ marginBottom: 24, padding: 16, border: '1px solid #ddd', borderRadius: 12 }}>
       <h2 children="Ekspor laporan bulanan" />
-    <p children="Trip berdasarkan tanggal mulai; pembayaran berdasarkan tanggal pembayaran. Mata uang tetap terpisah." />
+    <p children="Trip berdasarkan tanggal mulai; pembayaran berdasarkan tanggal pembayaran. Mata uang tetap terpisah. Buka file XML melalui Excel: File > Open." />
     <label htmlFor="export-month" children="Bulan " />
     <input id="export-month" type="month" value={month} onChange={e => setMonth(e.target.value)} disabled={busy} />
     <button type="button" onClick={download} disabled={busy || !month} style={{ marginLeft: 12 }} children={busy ? 'Menyiapkan...' : 'Unduh Excel XML'} />
