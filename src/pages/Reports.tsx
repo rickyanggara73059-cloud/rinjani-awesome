@@ -172,7 +172,7 @@ function Reports() {
           </p>
         </div>
       </div>
-
+      <MonthlyExport />
       <section className="stats-grid">
         <article className="stat-card">
           <div className="stat-card__top">
@@ -363,3 +363,75 @@ function Reports() {
 }
 
 export default Reports
+
+
+type ExportCustomer = { name: string | null; country: string | null }
+type Relation<T> = T | T[] | null
+type ExportTrip = { id: string; package_name: string | null; booking_date: string | null; start_date: string | null; end_date: string | null; status: string | null; total_price: number | string | null; currency: string | null; customer: Relation<ExportCustomer> }
+type ExportPaymentTrip = { package_name: string | null; currency: string | null; customer: Relation<ExportCustomer> }
+type ExportPayment = { id: string; payment_date: string | null; amount: number | string | null; payment_status: string | null; payment_method: string | null; notes: string | null; trip: Relation<ExportPaymentTrip> }
+
+function firstRelation<T>(value: Relation<T>): T | null { return Array.isArray(value) ? value[0] ?? null : value }
+function excelNumber(value: number | string | null): number | string { if (value === null || value === '') return ''; const n = Number(value); return Number.isFinite(n) ? n : '' }
+function excelEscape(value: string): string { return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;') }
+function excelSheet(name: string, rows: (string | number)[][]): string { return `<Worksheet ss:Name="${excelEscape(name)}"><Table>${rows.map(row => `<Row>${row.map(value => typeof value === 'number' ? `<Cell><Data ss:Type="Number">${value}</Data></Cell>` : `<Cell><Data ss:Type="String">${excelEscape(value)}</Data></Cell>`).join('')}</Row>`).join('')}</Table></Worksheet>` }
+
+async function loadExport<T>(table: string, columns: string, dateField: string, from: string, until: string): Promise<T[]> {
+  const result: T[] = []
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase.from(table).select(columns).gte(dateField, from).lt(dateField, until).order(dateField).order('id').range(offset, offset + 999)
+    if (error) throw error
+    const batch = (data ?? []) as unknown as T[]
+    result.push(...batch)
+    if (result.length > 65535) throw new Error('Data terlalu banyak untuk satu lembar Excel XML.')
+    if (batch.length < 1000) return result
+  }
+}
+
+function MonthlyExport() {
+  const [month, setMonth] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` })
+  const [busy, setBusy] = useState(false)
+  const [exportError, setExportError] = useState('')
+  const download = async () => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || Number(month.slice(0, 4)) < 1900) { setExportError('Pilih bulan yang valid.'); return }
+    setBusy(true)
+    setExportError('')
+    try {
+      const year = Number(month.slice(0, 4))
+      const index = Number(month.slice(5, 7)) - 1
+      const start = new Date(year, index, 1)
+      const end = new Date(year, index + 1, 1)
+      const dateOnly = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
+      const trips = await loadExport<ExportTrip>('trips', 'id,package_name,booking_date,start_date,end_date,status,total_price,currency,customer:customers(name,country)', 'start_date', dateOnly(start), dateOnly(end))
+      const payments = await loadExport<ExportPayment>('payments', 'id,payment_date,amount,payment_status,payment_method,notes,trip:trips(package_name,currency,customer:customers(name,country))', 'payment_date', start.toISOString(), end.toISOString())
+      const summary: (string | number)[][] = [['Laporan bulanan', month], ['Trip berdasarkan', 'Tanggal mulai'], ['Pembayaran berdasarkan', 'Tanggal pembayaran (waktu perangkat)'], ['Jumlah trip', trips.length], ['Jumlah pembayaran tercatat', payments.length], ['Mata uang', 'Ditampilkan per baris, tidak dijumlahkan']]
+      const tripRows: (string | number)[][] = [['ID Trip', 'Tanggal Pesan', 'Tanggal Mulai', 'Tanggal Selesai', 'Pelanggan', 'Negara', 'Paket', 'Status', 'Mata Uang', 'Nilai Trip'], ...trips.map(t => { const c = firstRelation(t.customer); return [t.id, t.booking_date ?? '', t.start_date ?? '', t.end_date ?? '', c?.name ?? '', c?.country ?? '', t.package_name ?? '', t.status ?? '', t.currency ?? '', excelNumber(t.total_price)] })]
+      const paymentRows: (string | number)[][] = [['ID Pembayaran', 'Tanggal Pembayaran', 'Pelanggan', 'Negara', 'Paket', 'Metode', 'Status', 'Mata Uang', 'Jumlah', 'Catatan'], ...payments.map(p => { const t = firstRelation(p.trip); const c = firstRelation(t?.customer ?? null); return [p.id, p.payment_date ?? '', c?.name ?? '', c?.country ?? '', t?.package_name ?? '', p.payment_method ?? '', p.payment_status ?? '', t?.currency ?? '', excelNumber(p.amount), p.notes ?? ''] })]
+      const workbook = `<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">${excelSheet('Ringkasan', summary)}${excelSheet('Perjalanan', tripRows)}${excelSheet('Pembayaran', paymentRows)}</Workbook>`
+      const url = URL.createObjectURL(new Blob([workbook], { type: 'application/xml;charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `laporan-bulanan-${month}.xml`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) {
+      console.error('Gagal mengekspor laporan:', error)
+      setExportError(error instanceof Error ? error.message : 'Gagal mengekspor laporan. Periksa koneksi dan coba lagi.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section style={{ marginBottom: 24, padding: 16, border: '1px solid #ddd', borderRadius: 12 }}>
+      <h2 children="Ekspor laporan bulanan" />
+    <p children="Trip berdasarkan tanggal mulai; pembayaran berdasarkan tanggal pembayaran. Mata uang tetap terpisah." />
+    <label htmlFor="export-month" children="Bulan " />
+    <input id="export-month" type="month" value={month} onChange={e => setMonth(e.target.value)} disabled={busy} />
+    <button type="button" onClick={download} disabled={busy || !month} style={{ marginLeft: 12 }} children={busy ? 'Menyiapkan...' : 'Unduh Excel XML'} />
+    <p children="Format Excel XML (.xml). Buka dengan Microsoft Excel." />
+      {exportError && <p role="alert" children={exportError} />}
+    </section>
+    )
+}</h2>
